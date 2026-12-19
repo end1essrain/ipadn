@@ -297,17 +297,12 @@ struct RootView: View {
     private let searchDestination = Destination(id: .search, title: "搜索", symbol: "magnifyingglass", kind: .tabSearch)
     private let downloadsDestination = Destination(id: .downloads, title: "下载", symbol: "arrow.down.circle.fill", kind: .tabDownloads)
     private let packagesDestination = Destination(id: .packages, title: "应用包", symbol: "shippingbox.fill", kind: .tabPackages)
-    private let purchasedDestination = Destination(id: .purchased, title: "已购", symbol: "bag.fill", kind: .tabPurchased)
-    private let accountsDestination = Destination(id: .accounts, title: "账号", symbol: "person.crop.circle.fill", kind: .tabAccount)
+    private let signingDestination = Destination(id: .signing, title: "签名", symbol: "checkmark.seal.fill", kind: .tabSigning)
+    private let accountsDestination = Destination(id: .accounts, title: "设置", symbol: "gearshape.fill", kind: .tabAccount)
 
-    /// 应用包 sits between 下载 and 已购, and only exists while 专业模式 is on.
+    /// The bottom bar follows the requested fixed order; 应用包 remains visible even when Pro Mode is off.
     private var destinations: [Destination] {
-        var list: [Destination] = [searchDestination, downloadsDestination]
-        if store.settings.proMode {
-            list.append(packagesDestination)
-        }
-        list.append(contentsOf: [purchasedDestination, accountsDestination])
-        return list
+        [signingDestination, packagesDestination, downloadsDestination, searchDestination, accountsDestination]
     }
 
     private var tabOrder: [TabID] { destinations.map(\.id) }
@@ -357,12 +352,13 @@ struct RootView: View {
                     // detail column. Stacking sibling NavigationStacks in a ZStack causes SwiftUI
                     // to coalesce their navigation bars and path bindings—leaking hidden-tab toolbar
                     // buttons and blocking Account sub-page pushes when Pro Mode adds PackagesView.
-                    let activeTab: TabID = (tabs.id == .packages && !store.settings.proMode) ? .search : tabs.id
+                    let activeTab = tabs.id
                     Group {
                         switch activeTab {
                         case .search: pageStack(.search)
                         case .downloads: pageStack(.downloads)
                         case .packages: pageStack(.packages)
+                        case .signing: pageStack(.signing)
                         case .purchased: pageStack(.purchased)
                         case .accounts: pageStack(.accounts)
                         }
@@ -373,21 +369,19 @@ struct RootView: View {
                 }
             } else {
                 TabView(selection: tabSelectionBinding) {
-                    pageStack(.search)
-                        .tabItem { tabLabel(searchDestination) }
-                        .tag(TabID.search)
+                    pageStack(.signing)
+                        .tabItem { tabLabel(signingDestination) }
+                        .tag(TabID.signing)
+                    pageStack(.packages)
+                        .tabItem { tabLabel(packagesDestination) }
+                        .tag(TabID.packages)
                     pageStack(.downloads)
                         .tabItem { tabLabel(downloadsDestination) }
                         .badge(downloadsBadge)
                         .tag(TabID.downloads)
-                    if store.settings.proMode {
-                        pageStack(.packages)
-                            .tabItem { tabLabel(packagesDestination) }
-                            .tag(TabID.packages)
-                    }
-                    pageStack(.purchased)
-                        .tabItem { tabLabel(purchasedDestination) }
-                        .tag(TabID.purchased)
+                    pageStack(.search)
+                        .tabItem { tabLabel(searchDestination) }
+                        .tag(TabID.search)
                     pageStack(.accounts)
                         .tabItem { tabLabel(accountsDestination) }
                         .tag(TabID.accounts)
@@ -400,7 +394,7 @@ struct RootView: View {
                         selectedID: tabs.id,
                         reduceMotion: reduceMotion,
                         kinds: destinations.map(\.kind),
-                        enableVectorIcons: !vectorTabBarUnavailable,
+                        enableVectorIcons: false,
                         onVectorFallback: { vectorTabBarUnavailable = true }
                     )
                 }
@@ -482,8 +476,7 @@ struct RootView: View {
             if let message { store.infoMessage = message; packages.message = nil }
         }
         .compatibleOnChange(of: store.settings.proMode) { _ in
-            // 专业模式 toggled: keep the current page identity without animating
-            // UITabBarController child insertion, and fall back to 下载 when 应用包 disappears.
+            // The five bottom tabs stay fixed; Pro Mode only gates advanced package actions.
             tabs.reconcile(with: tabOrder)
             if !store.settings.proMode {
                 packages.replacement = nil
@@ -588,17 +581,16 @@ struct RootView: View {
         }
     }
     @ViewBuilder private func tabLabel(_ item: Destination) -> some View {
-        if !vectorTabBarUnavailable, RevealAnimationLibrary.syncLoad(item.kind) != nil {
-            Label { Text(item.title) } icon: { Image(uiImage: TabVectorIconView.placeholderImage) }
-        } else {
-            Label(item.title, systemImage: item.symbol)
-        }
+        // Always provide a real SF Symbol. The old vector-icon path used an
+        // empty placeholder while attaching to UIKit's private tab-bar hierarchy.
+        Label(item.title, systemImage: item.symbol)
     }
     @ViewBuilder private func page(_ id: TabID) -> some View {
         switch id {
         case .search: SearchView()
         case .downloads: DownloadsView()
         case .packages: PackagesView()
+        case .signing: SigningHomeView()
         case .purchased: PurchasedView()
         case .accounts: AccountsView()
         }
@@ -609,7 +601,7 @@ private struct AccountsTabStack: View {
     @ObservedObject var nav: AccountNavigation
     var body: some View {
         NavigationStack(path: $nav.path) {
-            AccountsView()
+            SettingsView()
                 .accountNavigationDestinations()
         }
     }
@@ -623,6 +615,10 @@ private struct AccountNavigationDestinationsModifier: ViewModifier {
                 switch route {
                 case .login:
                     LoginView()
+                case .accountManagement:
+                    AccountsView()
+                case .purchased:
+                    PurchasedView()
                 case .reauthenticate(let id):
                     LoginView(initialAccountID: id)
                 case .installedApps:
